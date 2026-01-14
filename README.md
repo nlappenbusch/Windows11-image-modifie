@@ -1,112 +1,157 @@
-# Windows 11 WIM Builder (NetFx3 + WLAN)
+# HowTo: Windows-Installationsmedium fuer Client-Staging mit Autopilot / Intune vorbereiten
 
-Dieses PowerShell-Script erstellt aus einer Windows-11-ISO eine angepasste
-`install.wim` (und optional `boot.wim`) mit:
+## Ziel
+Ziel ist es, bestehende Geraete moeglichst effizient in Windows Autopilot / Intune zu ueberfuehren –
+ohne Benutzeranmeldung, ohne Passwort- oder MFA-Eingaben und ohne nervige Klickerei waehrend der Installation.
 
-- integriertem .NET Framework 3.5 (NetFx3)
-- integrierten WLAN-Treibern (INF-basiert)
-- optional: WLAN bereits im Windows Setup / WinPE
+Das Staging soll:
+- vollautomatisiert ablaufen
+- WLAN direkt zur Verfuegung stellen (Autopilot benoetigt Internet)
+- GroupTags setzen
+- ohne manuelle Benutzerinteraktion funktionieren
+- fuer viele Geraete parallel geeignet sein
 
-Geeignet fuer SCCM / ConfigMgr, MDT, USB-Installationen und Autopilot-Vorbereitung.
+Die Grundlage fuer den Autopilot-Teil ist hier beschrieben:
+https://github.com/nlappenbusch/IntuneAutopilot
 
----
-
-## Voraussetzungen
-
-- Windows 10/11
-- PowerShell als Administrator
-- Genug freier Speicher (ca. 15–25 GB)
-- Windows-11-ISO mit:
-  - install.wim oder install.esd
-  - sources\sxs (fuer NetFx3)
-- Entpackter WLAN-Treiberordner mit .inf Dateien
-
-Empfohlen:
-- Temp-Pfad ausserhalb OneDrive (Script nutzt C:\Temp\Images)
+Dieses Dokument ergaenzt das Ganze um:
+- WLAN-Treiber und WLAN-Profil im Installationsmedium
+- Datentraeger-Setup ohne Klickerei
+- Einsatz einer autounattend.xml
 
 ---
 
-## Ergebnis / Output
+## Grundproblem bei Autopilot-Staging
 
-Das Script erzeugt im Script-Verzeichnis einen Ordner:
+Autopilot setzt voraus:
+- funktionierende Internetverbindung waehrend OOBE
+- moeglichst kein lokales Benutzerkonto
+- saubere Namensvergabe durch Intune
+- keine manuelle Eingabe von WLAN-Passwoertern an vielen Geraeten
 
-Windows 11 with net<DD-MMM-YYYY>
-- install.wim
-- boot.wim (optional)
-
-Der Pfad zur install.wim wird automatisch ins Clipboard kopiert.
-
----
-
-## WLAN-Treiber – erforderliche Dateien
-
-Der Treiberordner muss INF-basiert sein.
-
-Pflicht:
-- *.inf
-
-Typisch zusaetzlich:
-- *.sys
-- *.cat
-- *.dll / *.dat
-
-Beispiel:
-WiFi\
-- Netwtw6e.inf
-- Netwtw14.inf
-- Netwtw18.inf
-
-Das Script nutzt Add-WindowsDriver -Recurse. Eine manuelle Auswahl einzelner INFs ist nicht notwendig.
+Ohne Vorbereitung fuehrt das in der Praxis zu:
+- manueller WLAN-Konfiguration pro Geraet
+- Setup-Abbruechen
+- inkonsistenten Installationen
+- Zeitverlust beim gleichzeitigen Staging vieler Clients
 
 ---
 
-## install.wim vs. boot.wim
+## Loesung: Autounattend.xml + WLAN-Treiber + WLAN-Profil
 
-install.wim:
-- Installiertes Windows
-- OOBE / Autopilot relevant
-
-boot.wim (Index 2):
-- Windows Setup / WinPE
-
-Empfehlung:
-- WLAN-only / Autopilot / kein LAN: install.wim + boot.wim
-- Immer LAN vorhanden: install.wim reicht meist
+### Bausteine
+1. Angepasstes Windows-Installationsmedium
+   - WLAN-Treiber bereits integriert
+   - .NET Framework 3.5 bereits integriert
+2. Autounattend.xml
+   - automatisiert Setup-Schritte
+   - konfiguriert WLAN
+   - vermeidet manuelle Klicks
+3. Autopilot-Import per Script
+   - GroupTag
+   - Tenant-Zuordnung
+   - ohne User-Login
 
 ---
 
-## autounattend.xml
+## Autounattend.xml erstellen (Schneegans Tool)
 
-Dieses Script erstellt keine autounattend.xml, ist aber voll kompatibel damit.
-
-Typische Einsatzzwecke:
-- Microsoft-Konto-Zwang entfernen
-- Lokale Benutzer erstellen
-- Sprache / Region / Tastatur setzen
-- OOBE automatisieren
-
-Empfohlenes Tool:
+Zur Erstellung der autounattend.xml wird folgendes Tool empfohlen:
 https://schneegans.de/windows/unattend-generator/
 
-Die autounattend.xml kann z. B.:
-- auf einen USB-Stick gelegt werden oder
-- ins ISO integriert werden (sources\autounattend.xml)
+---
+
+## Wichtige Einstellungen im Schneegans-Tool
+
+### Sprache und Region
+
+Windows-Installationssprache:
+- English (muss zur ISO passen)
+
+Sprachen und Tastaturen (Reihenfolge relevant):
+1. German (Switzerland) – Swiss German
+2. German (Germany) – German
+3. Spanish (Spain) – Spanish
+
+Home location:
+- Switzerland
 
 ---
 
-## Typische Fehler
+### Computername
 
-boot.wim laesst sich nicht mounten:
-- Ursache: ReadOnly-Attribut von ISO
-- Fix: attrib -r boot.wim (im Script bereits enthalten)
+Unbedingt setzen auf:
+Let Windows generate a random computer name
 
-DISM haengt:
-- dism /Cleanup-Wim
+Nur so kann Intune spaeter die Namensvergabe gemaess Naming Policy uebernehmen.
 
 ---
 
-## Hinweise
+### Partitionierung und Datentraeger
 
-- Es werden nur signierte Treiber integriert
-- Keine ForceUnsigned-Option
-- Geeignet fuer produktive Umgebungen
+Empfohlene Einstellung:
+Let Windows Setup wipe, partition and format your hard drive
+
+Partition Layout:
+- GPT
+- EFI System Partition (ESP): 300 MB
+
+Keine interaktive Auswahl, keine manuelle Klickerei.
+
+---
+
+### Benutzerkonten (GANZ WICHTIG)
+
+Fuer eine saubere Autopilot-Experience MUSS gesetzt sein:
+Add a Microsoft (online) user account interactively during Windows Setup
+
+Lokale Offline-Konten duerfen nur temporaer existieren und nicht fuer den finalen Login genutzt werden.
+
+---
+
+### WLAN / Wi-Fi Setup
+
+Empfohlene Option:
+Configure Wi-Fi using an XML file
+
+Das WLAN-Profil kann von einem Referenzgeraet exportiert werden:
+netsh wlan export profile key=clear
+
+Der Inhalt der erzeugten XML-Datei kann direkt im Schneegans-Tool eingefuegt werden.
+
+Wichtig:
+- Kein echtes WLAN-Passwort im Klartext im Tool belassen
+- <keyMaterial> nach Download der autounattend.xml anpassen
+
+---
+
+## WLAN-Treiber im Installationsmedium
+
+Um WLAN- (und weitere) Treiber zu integrieren, kann folgendes Script verwendet werden:
+Build-Windows11-WIM-NetFx3.ps1
+
+Funktion:
+- fragt nach einem Treiberordner (INF, SYS, CAT)
+- injiziert Treiber rekursiv in install.wim
+- optional auch in boot.wim (WinPE)
+- integriert zusaetzlich .NET Framework 3.5
+
+Empfehlung:
+Treiberstruktur logisch aufbauen, z. B.:
+Drivers\WiFi
+Drivers\LAN
+Drivers\Storage
+
+---
+
+## Zusammenfassung
+
+Mit der Kombination aus:
+- vorbereitetem Installationsmedium
+- integrierten WLAN-Treibern
+- vorkonfiguriertem WLAN-Profil
+- sauberer autounattend.xml
+- Autopilot-Import per Script
+
+lassen sich bestehende Windows-Geraete schnell, reproduzierbar und ohne Benutzerinteraktion
+in Intune / Autopilot ueberfuehren – auch bei groesseren Staging-Wellen.
